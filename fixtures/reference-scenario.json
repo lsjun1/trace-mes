@@ -1,0 +1,24 @@
+{
+  "name": "시간대를 넘는 네트워크 단절",
+  "date": "2026-04-20",
+  "machine": "IM-01",
+  "workOrder": "WO-20260420-001",
+  "actualStart": "08:03:00",
+  "end": "10:00:00",
+  "activeCavityCount": 4,
+  "stdCycleSec": 30,
+  "sampleSec": 3,
+  "gapThresholdSec": 60,
+  "spikeFactor": 1.5,
+  "outage": { "from": "08:45:00", "to": "09:15:00" },
+  "expected": {
+    "rawPiecesByHour": { "08": 336, "09": 600 },
+    "rawTotalPieces": 936,
+    "dataGapCount": 1,
+    "countSpikeCount": 0,
+    "candidateShotsToPreviousHour": 30,
+    "candidatePieces": 120,
+    "effectivePiecesByHour": { "08": 456, "09": 480 },
+    "effectiveTotalPieces": 936
+  }
+}

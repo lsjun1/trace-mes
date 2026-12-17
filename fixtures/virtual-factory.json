@@ -1,0 +1,50 @@
+{
+  "notice": "모든 회사, 제품, 공급사, Lot 값은 가상 데이터다.",
+  "factory": { "code": "VF1", "name": "가상 전장부품 1공장" },
+  "lines": [
+    { "code": "MOLD", "name": "사출 라인" },
+    { "code": "ASSY", "name": "조립 라인" }
+  ],
+  "machines": [
+    { "code": "IM-01", "name": "사출기 1호기", "line": "MOLD", "counterMax": 9999999 },
+    { "code": "IM-02", "name": "사출기 2호기", "line": "MOLD", "counterMax": 9999999 },
+    { "code": "ASM-01", "name": "조립기 1호기", "line": "ASSY", "counterMax": null },
+    { "code": "FQC-01", "name": "최종검사대 1호", "line": "ASSY", "counterMax": null }
+  ],
+  "products": [
+    { "code": "VF-HSG-04", "name": "4핀 커넥터 하우징", "tempMin": 230.0, "tempMax": 250.0, "unit": "EA" },
+    { "code": "VF-ASM-04", "name": "4핀 커넥터 조립품", "tempMin": null, "tempMax": null, "unit": "EA" }
+  ],
+  "molds": [
+    { "code": "MD-HSG-04", "product": "VF-HSG-04", "cavityCount": 4, "stdCycleSec": 30, "shotLimit": 500000 }
+  ],
+  "materials": [
+    { "code": "VF-RESIN-01", "name": "가상 절연 수지", "unit": "KG", "inspectionRequired": true },
+    { "code": "VF-TERM-04", "name": "가상 단자", "unit": "EA", "inspectionRequired": true }
+  ],
+  "suppliers": [
+    { "code": "SUP-A", "name": "가상 수지 공급사" },
+    { "code": "SUP-B", "name": "가상 단자 공급사" }
+  ],
+  "materialLots": [
+    { "lotNo": "ML-RESIN-260001", "material": "VF-RESIN-01", "supplier": "SUP-A", "quantity": 500.000, "unit": "KG", "status": "AVAILABLE" },
+    { "lotNo": "ML-RESIN-260002", "material": "VF-RESIN-01", "supplier": "SUP-A", "quantity": 500.000, "unit": "KG", "status": "HOLD" },
+    { "lotNo": "ML-TERM-260001", "material": "VF-TERM-04", "supplier": "SUP-B", "quantity": 20000.000, "unit": "EA", "status": "AVAILABLE" }
+  ],
+  "carriers": [
+    { "code": "TR-001", "type": "TROLLEY" },
+    { "code": "PL-001", "type": "PALLET" }
+  ],
+  "defectCodes": [
+    { "code": "SHORT_SHOT", "name": "미성형" },
+    { "code": "FLASH", "name": "플래시" },
+    { "code": "SINK_MARK", "name": "싱크마크" },
+    { "code": "ASSY_FAIL", "name": "조립 불량" }
+  ],
+  "downtimeReasons": [
+    { "code": "MOLD_CHANGE", "name": "금형 교체" },
+    { "code": "MATERIAL_WAIT", "name": "자재 대기" },
+    { "code": "EQUIPMENT_FAIL", "name": "설비 고장" },
+    { "code": "NETWORK_FAIL", "name": "네트워크 장애" }
+  ]
+}
