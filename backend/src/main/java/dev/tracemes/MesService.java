@@ -34,7 +34,7 @@ import org.springframework.transaction.annotation.Transactional;
   result.put("charges",db.queryForList("select * from material_charge order by created_at desc limit 200"));
   var findings=db.queryForList("select * from data_finding order by created_at desc limit 100");for(var f:findings)f.put("details",obj(f.get("details").toString()));result.put("findings",findings);
   var adjs=db.queryForList("select * from adjustment order by created_at desc limit 100");for(var a:adjs)a.put("entries",db.queryForList("select * from adjustment_entry where adjustment_id=? order by bucket",a.get("id")));result.put("adjustments",adjs);
-  result.put("issues",db.queryForList("select * from issue_ticket order by created_at desc limit 100"));result.put("packages",db.queryForList("select * from package order by created_at desc limit 100"));
+  result.put("issues",recentIssues());result.put("packages",db.queryForList("select * from package order by created_at desc limit 100"));
   result.put("audit",db.queryForList("select * from audit_log order by created_at desc limit 80"));result.put("serverTime",Instant.now());
   return result;
  }
@@ -128,7 +128,44 @@ import org.springframework.transaction.annotation.Transactional;
  }
  @Transactional public Map<String,Object> resolveFinding(Actor a,String id,Map<String,Object>b){var f=one("select * from data_finding where id=?",id);lockOrder(f.get("order_id").toString());String state=str(b,"state"),reason=str(b,"reason");require(Set.of("ACKNOWLEDGED","RESOLVED","DISMISSED").contains(state),400,"STATE","상태를 확인하세요.");if(!state.equals("ACKNOWLEDGED"))a.admin();db.update("update data_finding set state=?,resolution=? where id=?",state,reason,id);audit(a,"FINDING_"+state,id,b);return Map.of("state",state);}
  @Transactional public Map<String,Object> issue(Actor a,Map<String,Object>b){String order=str(b,"orderId");lockOrder(order);String fid=optional(b,"findingId","");if(!fid.isEmpty())require(one("select * from data_finding where id=?",fid).get("order_id").equals(order),409,"FINDING","지시가 다릅니다.");String id=id();db.update("insert into issue_ticket(id,order_id,finding_id,title,assignee,created_at) values(?,?,?,?,?,?)",id,order,fid.isEmpty()?null:fid,str(b,"title"),a.id(),now());audit(a,"ISSUE_CREATED",id,b);return Map.of("id",id);}
- @Transactional public Map<String,Object> issueAction(Actor a,String id,Map<String,Object>b){var i=one("select * from issue_ticket where id=?",id);lockOrder(i.get("order_id").toString());String state=str(b,"state"),note=str(b,"note");require(Set.of("IN_PROGRESS","RESOLVED").contains(state),400,"STATE","상태를 확인하세요.");db.update("update issue_ticket set state=?,action_note=? where id=?",state,note,id);audit(a,"ISSUE_"+state,id,b);return Map.of("state",state);}
+ List<Map<String,Object>> recentIssues(){
+  // Same snapshot for the ticket and its history, independent of the global 80-event log.
+  var rows=db.queryForList("""
+    SELECT t.*, COALESCE((
+      SELECT json_agg(json_build_object('actor',a.actor,'action',a.action,
+        'at',a.created_at,'note',a.detail::json->>'note') ORDER BY a.created_at,a.id)
+      FROM audit_log a WHERE a.entity_id=t.id AND a.action IN
+       ('ISSUE_CREATED','ISSUE_IN_PROGRESS','ISSUE_RESOLVED','ISSUE_REOPENED')
+    )::text,'[]') AS history
+    FROM (SELECT * FROM issue_ticket ORDER BY created_at DESC,id LIMIT 100) t
+    ORDER BY t.created_at DESC,t.id
+    """);
+  for(var row:rows){
+   try {row.put("history",JSON.readValue(row.get("history").toString(),List.class));}
+   catch(com.fasterxml.jackson.core.JsonProcessingException e){throw new IllegalStateException(e);}
+  }
+  return rows;
+ }
+
+ @Transactional public Map<String,Object> issueAction(Actor a,String id,Map<String,Object>b){
+  var ticket=one("select * from issue_ticket where id=? for update",id);
+  String previous=ticket.get("state").toString(), requested=str(b,"state"), note=str(b,"note");
+  long revision=n(ticket.get("revision"));
+  require(!b.containsKey("expectedRevision") || num(b,"expectedRevision")==revision,
+          409,"STALE_TICKET","다른 조치가 저장되었습니다. 창을 닫고 최신 기록을 확인하세요.");
+  boolean reopen=requested.equals("REOPEN");
+  require(reopen || Set.of("IN_PROGRESS","RESOLVED").contains(requested),400,"STATE","상태를 확인하세요.");
+  require(reopen==previous.equals("RESOLVED"),409,"TICKET_STATE",
+          reopen?"해결한 티켓만 다시 조사할 수 있습니다.":"해결된 티켓은 재조사 사유를 먼저 기록하세요.");
+  String state=reopen?"IN_PROGRESS":requested;
+  Timestamp at=now();
+  db.update("update issue_ticket set state=?,action_note=?,resolved_at=?,revision=revision+1 where id=?",
+            state,note,state.equals("RESOLVED")?at:null,id);
+  db.update("insert into audit_log(id,actor,action,entity_id,detail,created_at) values(?,?,?,?,?,?)",
+            id(),a.id(),reopen?"ISSUE_REOPENED":"ISSUE_"+state,id,
+            json(Map.of("from",previous,"state",state,"note",note,"revision",revision+1)),at);
+  return Map.of("state",state,"revision",revision+1);
+ }
  @Transactional public Map<String,Object> inspect(Actor a,String order,Map<String,Object>b){
   var o=lockOrder(order);require(o.get("state").equals("COMPLETED"),409,"STATE","MVP 전수 판정은 작업 완료 후 기록합니다.");int good=integer(b,"goodQty",0,10000000),bad=integer(b,"badQty",0,10000000),sample=integer(b,"sampleQty",0,10000000),hold=integer(b,"holdQty",0,10000000);require((long)good+bad+sample+hold==total(order),409,"QUANTITY","합격+불합격+시험편+보류의 합계가 유효 생산량과 같아야 합니다.");long packed=db.queryForObject("select coalesce(sum(qty),0) from package where order_id=?",Long.class,order);require(good>=packed,409,"PACKED","이미 포장된 수량보다 합격 수량이 적습니다. 포장 격리 조치가 필요합니다.");
   String id=id();db.update("insert into inspection values(?,?,?,?,?,?,?,?,?,?,?)",id,order,o.get("revision"),good,bad,sample,hold,json(b.getOrDefault("defects",List.of())),str(b,"note"),a.id(),now());db.update("update work_order set release_state=?,release_revision=null where id=?",hold>0?"HOLD":"PENDING",order);audit(a,"INSPECTION_RECORDED",id,b);return Map.of("id",id);

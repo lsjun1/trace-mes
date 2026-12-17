@@ -17,6 +17,20 @@ def main():
     order = run['orderId']
     state = api('/state', token=admin)
     finding = next(f for f in state['findings'] if f['order_id']==order and f['code']=='DATA_GAP')
+    ticket = api('/issues', {'orderId':order, 'findingId':finding['id'],
+                             'title':'사출 1호기 수신 공백 원인 확인'}, operator)
+    path = '/issues/' + ticket['id']
+    for revision, (status, note) in enumerate([
+        ('IN_PROGRESS', '08:45 이후 수신 기록 점검'),
+        ('RESOLVED', '09:15 신호 수신 재개 확인'),
+        ('REOPEN', '누적 카운터 증가량 추가 확인 필요'),
+        ('RESOLVED', '60사이클 증가 확인, 시간대별 수량은 별도 보정 요청')
+    ]):
+        api(path, {'state':status, 'note':note, 'expectedRevision':revision}, operator)
+    checked = api('/state', token=admin)
+    row = next(t for t in checked['issues'] if t['id']==ticket['id'])
+    assert row['resolved_at'] and len(row['history'])==5
+    assert next(f for f in checked['findings'] if f['id']==finding['id'])['state']=='OPEN'
     entries = [{'bucket': k, 'delta':v} for k,v in finding['details']['candidate'].items()]
     adj = api(f'/orders/{order}/adjustments', {'reason':'통신 공백 시간대 배분 검토', 'evidence':'가상 기준 시나리오 08:45–09:15; 총량 936개 보존', 'estimated':True, 'findingId':finding['id'], 'entries':entries}, operator)
     api(f'/adjustments/{adj["id"]}/review', {'action':'approve','note':'시간 비례 추정임을 확인; 실제 개별 생산시각 복원 아님'}, admin)

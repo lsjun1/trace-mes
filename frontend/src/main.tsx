@@ -25,6 +25,55 @@ const sources=[
 ];
 const nav=[['overview','생산 현황',LayoutDashboard],['orders','작업지시',ClipboardCheck],['findings','데이터 검토',Activity],['quality','검사 · 포장',Package],['materials','자재 · 건조',Boxes],['trace','Lot 추적',GitBranch],['simulator','시뮬레이터',FlaskConical],['sources','설계 근거',FileText]] as const;
 
+const ticketActions: Record<string,string> = {
+ ISSUE_CREATED:'접수', ISSUE_IN_PROGRESS:'조치 중', ISSUE_RESOLVED:'해결', ISSUE_REOPENED:'재조사'
+};
+function IssuePanel({issues,open,api}:{issues:Row[],open:(form:Form)=>void,api:(path:string,body:Row)=>Promise<any>}){
+ const [status,setStatus]=useState('');
+ const [query,setQuery]=useState('');
+ const term=query.trim().toLowerCase();
+ const filtered=issues.filter(i=>(!status||status===i.state)&&
+  [i.order_id,i.title,i.action_note,i.assignee,i.id].some(v=>String(v??'').toLowerCase().includes(term)));
+ const closed=issues.filter(i=>i.state==='RESOLVED').length;
+ function edit(i:Row){
+  const reopen=i.state==='RESOLVED';
+  open({
+   title:reopen?'재조사 시작':'조치 기록',
+   description:i.order_id+' / '+i.title,
+   fields:reopen?[{name:'note',label:'재조사 사유',type:'textarea'}]:[
+    {name:'state',label:'상태',options:[{value:'IN_PROGRESS',label:'조치 중'},{value:'RESOLVED',label:'해결'}],value:'IN_PROGRESS'},
+    {name:'note',label:'조치 내용',type:'textarea'}
+   ],
+   submit:b=>api('/issues/'+i.id,{...b,state:reopen?'REOPEN':b.state,expectedRevision:i.revision})
+  });
+ }
+ return <section className="panel tickets" aria-label="현장 조사 티켓">
+  <div className="panel-head"><div><h2>현장 조사 티켓</h2>
+   <p>최근 접수 100건 기준 · 미해결 {issues.length-closed}건 · 해결 {closed}건</p></div>
+   <span aria-live="polite">조회 {filtered.length}건</span></div>
+  <div className="toolbar">
+   <label className="search"><Search size={16}/><input aria-label="티켓 검색" placeholder="작업지시, 조사 내용, 담당자 검색" value={query} onChange={e=>setQuery(e.target.value)}/></label>
+   <select aria-label="티켓 상태" value={status} onChange={e=>setStatus(e.target.value)}>
+    <option value="">전체 상태</option><option value="OPEN">미확인</option>
+    <option value="IN_PROGRESS">조치 중</option><option value="RESOLVED">해결</option>
+   </select>
+   <button onClick={()=>{setQuery('');setStatus('')}}>초기화</button>
+  </div>
+  {filtered.length?<Table heads={['작업지시','조사 내용과 이력','담당자','상태','접수 / 해결 시각 (한국 시간)','조치']}>
+   {filtered.map(i=><tr key={i.id}>
+    <td>{i.order_id}</td>
+    <td className="ticket-notes"><strong>{i.title}</strong><small>{i.action_note}</small>
+     {i.history?.length>0&&<details><summary>이력 {i.history.length}건</summary>
+      {i.history.map((h:Row,k:number)=><div key={k}><strong>{ticketActions[h.action]||h.action}</strong> {h.actor} · {time(h.at)}<small>{h.note}</small></div>)}
+     </details>}
+    </td>
+    <td>{i.assignee}</td><td><Badge value={i.state}/></td>
+    <td>접수 {time(i.created_at)}<small>해결 {i.state==='RESOLVED'?(i.resolved_at?time(i.resolved_at):'기록 없음'):'—'}</small></td>
+    <td>{!REVIEW&&<button onClick={()=>edit(i)}>{i.state==='RESOLVED'?'재조사':'조치 기록'}</button>}</td>
+   </tr>)}
+  </Table>:<Empty text={issues.length?'조건에 맞는 티켓이 없습니다.':'아직 등록한 조사 티켓이 없습니다.'}/>}
+ </section>
+}
 function App(){
  const[token,setToken]=useState(sessionStorage.getItem('trace-token')||'');const[data,setData]=useState<Row|null>(null);const[page,setPage]=useState('overview');const[selected,setSelected]=useState('');const[busy,setBusy]=useState(false);const[toast,setToast]=useState('');const[error,setError]=useState('');const[form,setForm]=useState<Form|null>(null);const[events,setEvents]=useState<Row[]|null>(null);const[trace,setTrace]=useState<Row|null>(null);const[query,setQuery]=useState('RESIN-001');const[login,setLogin]=useState({username:'manager',password:''});const[search,setSearch]=useState('');
  const api=useCallback(async(path:string,body?:Row)=>{
@@ -71,7 +120,7 @@ function App(){
 
  {page==='findings'&&<><div className="guide-strip"><ShieldCheck/><div><strong>조치 완료와 숫자 보정은 별도 절차입니다.</strong><p>발견 사항을 조사하고, 근거가 있을 때 보정을 요청하세요. 요청자와 다른 관리자가 승인합니다.</p></div></div><section className="panel"><div className="panel-head"><div><h2>데이터 검토 사항</h2><p>공정 불량과 구분되는 데이터 신뢰성 기록</p></div><span className="badge open">{openCount}건 미해결</span></div>{data.findings.length?<div className="finding-list">{data.findings.map((f:Row)=><div className="finding" key={f.id}><div className={'finding-icon '+(f.state==='RESOLVED'?'resolved':'')}><Activity size={21}/></div><div className="finding-main"><div><strong>{label[f.code]||f.code}</strong><Badge value={f.state}/><span className="subtle">{f.order_id}</span></div><p>{f.message}</p>{f.details?.from&&<small>{time(f.details.from)} → {time(f.details.to)} · 복구 {fmt(f.details.pieces)}개</small>}</div><div className="finding-actions">{f.state!=='RESOLVED'&&f.details?.candidate&&Object.keys(f.details.candidate).length>0&&<button onClick={()=>correction(f)}>재배치 요청<ArrowUpRight size={14}/></button>}<button className="text-button" onClick={()=>open({title:'발견 사항 검토',fields:[{name:'state',label:'처리',options:(admin?['ACKNOWLEDGED','RESOLVED','DISMISSED']:['ACKNOWLEDGED']).map(s=>({value:s,label:label[s]})),value:'ACKNOWLEDGED'},{name:'reason',label:'판단 근거',type:'textarea'}],submit:b=>api('/findings/'+f.id,b)})}>검토 기록</button><button className="text-button" onClick={()=>open({title:'조사 티켓 등록',fields:[{name:'title',label:'조사 내용',value:label[f.code]+' 원인 확인'}],submit:b=>api('/issues',{...b,orderId:f.order_id,findingId:f.id})})}>조사 티켓</button></div></div>)}</div>:<Empty text="데이터 검토 사항이 없습니다."/>}</section>
  <section className="panel"><div className="panel-head"><div><h2>보정 요청 · 승인</h2><p>승인된 변경량만 실적에 반영됩니다.</p></div></div>{data.adjustments.length?<Table heads={['작업지시 / 사유','요청자','보정 내용','상태','검토']}>{data.adjustments.map((a:Row)=><tr key={a.id}><td><strong>{a.order_id}</strong><small>{a.reason}</small><small>근거: {a.evidence}</small></td><td>{a.requested_by}</td><td>{a.entries.map((e:Row)=><div className="correction-entry" key={e.id}>{time(e.bucket)} <strong>{e.delta>0?'+':''}{fmt(e.delta)}</strong></div>)}{a.estimated&&<small>시간 비율 추정</small>}</td><td><Badge value={a.state}/>{a.approved_by&&<small>{a.approved_by}</small>}</td><td>{a.state==='REQUESTED'&&admin?<button disabled={a.requested_by===data.user.id} onClick={()=>open({title:'보정 검토',description:'현재 실적이 요청 당시와 같을 때만 승인됩니다. 승인 후 기존 검사·출하 승인을 다시 확인해야 합니다.',fields:[{name:'action',label:'판정',options:[{value:'approve',label:'승인'},{value:'reject',label:'반려'}],value:'approve'},{name:'note',label:'검토 의견',type:'textarea',value:'원시 기록과 보정 근거를 대조했습니다.'}],submit:b=>api(`/adjustments/${a.id}/review`,b)})}>{a.requested_by===data.user.id?'자기 승인 불가':'검토하기'}</button>:<small>{a.review_note||'관리자 검토 대기'}</small>}</td></tr>)}</Table>:<Empty text="등록된 보정 요청이 없습니다."/>}</section>
- <section className="panel"><div className="panel-head"><h2>현장 조사 티켓</h2></div>{data.issues.length?<Table heads={['작업지시','조사 내용','담당자','상태','조치']}>{data.issues.map((i:Row)=><tr key={i.id}><td>{i.order_id}</td><td><strong>{i.title}</strong><small>{i.action_note}</small></td><td>{i.assignee}</td><td><Badge value={i.state}/></td><td><button onClick={()=>open({title:'조치 기록',fields:[{name:'state',label:'상태',options:[{value:'IN_PROGRESS',label:'조치 중'},{value:'RESOLVED',label:'해결'}],value:'RESOLVED'},{name:'note',label:'조치 내용',type:'textarea'}],submit:b=>api('/issues/'+i.id,b)})}>조치 기록</button></td></tr>)}</Table>:<Empty/>}</section></>}
+ <IssuePanel issues={data.issues} open={open} api={api}/></>}
 
  {page==='quality'&&<><div className="toolbar">{orderSelect}<span>전수 수량 판정 · 데모 정책</span></div>{order?<><section className="panel"><div className="panel-head"><div><h2>{order.id} · 검사 판정</h2><p>생산 완료 후 검사하고 관리자가 출하를 승인합니다.</p></div><Badge value={order.release_state}/></div><div className="quality-flow">{[['유효 생산',order.effective_qty],['합격',order.inspection?.good_qty],['불합격',order.inspection?.bad_qty],['시험편',order.inspection?.sample_qty],['보류',order.inspection?.hold_qty],['포장 완료',order.packed_qty]].map(([k,v])=><div key={k}><small>{k}</small><strong>{fmt(v)}<em>개</em></strong></div>)}</div><div className="order-actions"><button className="primary" disabled={order.state!=='COMPLETED'} onClick={()=>inspect(order)}><ClipboardCheck size={16}/>검사 기록</button>{admin&&<button disabled={order.state!=='COMPLETED'} onClick={()=>fire(()=>api(`/orders/${order.id}/release`,{}),'출하를 승인했습니다.')}><ShieldCheck size={16}/>출하 승인</button>}<button disabled={order.release_state!=='RELEASED'} onClick={()=>open({title:'포장 등록',description:'합격 수량을 초과하거나 보류 자재를 사용한 제품은 포장할 수 없습니다.',fields:[{name:'qty',label:'포장 수량 (개)',type:'number',value:Math.max(1,(order.inspection?.good_qty||0)-order.packed_qty),min:1}],submit:b=>api(`/orders/${order.id}/packages`,b)})}><Package size={16}/>포장 등록</button></div>{order.inspection&&<div className="inspection-note"><strong>최근 검사</strong><p>{order.inspection.note}</p><small>{order.inspection.inspector} · {time(order.inspection.created_at)} · 실적 버전 {order.inspection.order_revision}</small>{order.inspection.order_revision!==order.revision&&<p className="warning-text">검사 후 실적이 변경됐습니다. 검사 수량을 다시 확인하세요.</p>}</div>}</section><section className="panel"><div className="panel-head"><h2>포장 · 라벨 이력</h2></div>{data.packages.filter((p:Row)=>p.order_id===order.id).length?<Table heads={['포장 ID','수량','등록 시각','라벨 버전','작업']}>{data.packages.filter((p:Row)=>p.order_id===order.id).map((p:Row)=><tr key={p.id}><td><strong>{p.id}</strong></td><td>{fmt(p.qty)}개</td><td>{time(p.created_at)}</td><td>v{p.label_revision}</td><td><button onClick={()=>open({title:'라벨 재출력 기록',description:'기존 라벨은 무효화됩니다. 이 기능은 버전 기록이며 실제 프린터와 연결되지 않았습니다.',fields:[{name:'reason',label:'재출력 사유'}],submit:b=>api(`/packages/${p.id}/reprint`,b)})}>재출력 기록</button></td></tr>)}</Table>:<Empty text="포장된 제품이 없습니다."/>}</section></>:<Empty/>}</>}
 

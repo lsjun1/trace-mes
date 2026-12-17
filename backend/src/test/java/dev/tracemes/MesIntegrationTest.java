@@ -21,6 +21,45 @@ import org.springframework.test.web.servlet.MockMvc;
  final Actor admin=new Actor("manager","관리자","ADMIN"),operator=new Actor("operator","작업자","OPERATOR"),reviewer=new Actor("reviewer","검토자","ADMIN");
  final Instant t=Instant.parse("2026-04-19T23:03:00Z");
  String machine,order,lot,dry,session;
+ String newTicket(){
+  return mes.issue(operator,Map.of("orderId",order,"title","통신 상태 확인")).get("id").toString();
+ }
+ Map<String,Object> ticket(String id){
+  return mes.recentIssues().stream().filter(r->id.equals(r.get("id"))).findFirst().orElseThrow();
+ }
+ @Test void resolvedTicketKeepsHistoryOnReopen(){
+  String id=newTicket();
+  assertNull(ticket(id).get("resolved_at"));
+  mes.issueAction(operator,id,Map.of("state","IN_PROGRESS","note","설비 확인","expectedRevision",0));
+  mes.issueAction(admin,id,Map.of("state","RESOLVED","note","통신 정상","expectedRevision",1));
+  var closed=ticket(id);
+  assertNotNull(closed.get("resolved_at"));
+  assertCode("TICKET_STATE",()->mes.issueAction(admin,id,Map.of("state","RESOLVED","note","덮어쓰기")));
+  assertCode("TICKET_STATE",()->mes.issueAction(operator,id,Map.of("state","IN_PROGRESS","note","변경")));
+  assertEquals(closed.get("resolved_at"),ticket(id).get("resolved_at"));
+  mes.issueAction(operator,id,Map.of("state","REOPEN","note","재발","expectedRevision",2));
+  var reopened=ticket(id);
+  assertNull(reopened.get("resolved_at"));
+  assertEquals("IN_PROGRESS",reopened.get("state"));
+  var events=(List<?>)reopened.get("history");
+  assertEquals(4,events.size());
+  assertTrue(events.stream().anyMatch(e->"통신 정상".equals(((Map<?,?>)e).get("note"))));
+  assertTrue(events.stream().anyMatch(e->"ISSUE_REOPENED".equals(((Map<?,?>)e).get("action"))));
+ }
+ @Test void staleTicketUpdateDoesNotReplaceLatestNote(){
+  String id=newTicket();
+  mes.issueAction(operator,id,Map.of("state","IN_PROGRESS","note","선행 확인","expectedRevision",0));
+  assertCode("STALE_TICKET",()->mes.issueAction(admin,id,Map.of("state","RESOLVED","note","늦은 입력","expectedRevision",0)));
+  assertEquals("선행 확인",ticket(id).get("action_note"));
+  assertEquals(2,((List<?>)ticket(id).get("history")).size());
+ }
+ @Test void reopeningNeedsResolutionAndReason(){
+  String id=newTicket();
+  assertCode("TICKET_STATE",()->mes.issueAction(operator,id,Map.of("state","REOPEN","note","미해결")));
+  mes.issueAction(admin,id,Map.of("state","RESOLVED","note","복구"));
+  assertCode("REQUIRED",()->mes.issueAction(operator,id,Map.of("state","REOPEN","note","  ")));
+  assertEquals("RESOLVED",ticket(id).get("state"));
+ }
  @BeforeEach void setup(){machine="TEST-"+id();lot="LOT-"+id();dry="DRY-"+id();session=id();db.update("insert into machine(id,name) values(?,?)",machine,"테스트 설비");db.update("insert into material_lot values(?,'PBT-DEMO',?,100,0,'AVAILABLE')",lot,lot);db.update("insert into drying_batch values(?,?,240,110,0.03,'PASS','operator',current_timestamp)",dry,lot);order=mes.createOrder(admin,Map.of("machineId",machine,"productId","HSG-DEMO-001","moldId","MOLD-04","planQty",1000,"cavities",4,"cycleSec",30)).get("id").toString();}
  void start(){mes.charge(operator,order,Map.of("lotId",lot,"dryingId",dry,"qtyKg",1));mes.orderAction(operator,order,"start",Map.of());}
  Map<String,Object> ev(long seq,long counter,int sec){return Scenario.event(order,machine,session,seq,t.plusSeconds(sec),counter);}
