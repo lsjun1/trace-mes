@@ -1,0 +1,38 @@
+# Secrets and local settings
+.env
+.env.*
+!.env.example
+*.local
+
+# Java
+target/
+build/
+.gradle/
+
+# Node
+node_modules/
+dist/
+
+# Python
+__pycache__/
+*.pyc
+
+# IDE and OS
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db
+
+# Runtime state and local development tools
+.runtime/
+.tools/
+*.log
+frontend/tsconfig.tsbuildinfo
+backend/src/main/resources/static/
+
+review-snapshot.json
+data/
+logs/
+runtime/
+*.jar
